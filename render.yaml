@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: bagalau-lab
+    runtime: node
+    plan: starter
+    buildCommand: node --check server.js
+    startCommand: npm start
+    healthCheckPath: /api/status
+    disk:
+      name: bagalau-lab-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: ">=24.0.0 <25.0.0"
+      - key: DATA_DIR
+        value: /var/data
+      - key: HOST
+        value: 0.0.0.0
+      - key: PUBLIC_HTTPS
+        value: "1"
+      - key: SETUP_CODE
+        generateValue: true
