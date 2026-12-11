@@ -376,7 +376,12 @@ async function api(req, res, url) {
   }
   fail(404, 'Бет табылмады.');
 }
-const assets = { '/': ['index.html','text/html'], '/app.js': ['app.js','text/javascript'], '/style.css': ['style.css','text/css'] };
+const assets = {
+  '/': ['index.html', 'text/html; charset=utf-8'],
+  '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/style.css': ['style.css', 'text/css; charset=utf-8'],
+  '/lab.webp': ['lab.webp', 'image/webp']
+};
 const server = http.createServer(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -390,7 +395,7 @@ const server = http.createServer(async (req, res) => {
     } else {
       const asset = req.method === 'GET' && assets[url.pathname];
       if (!asset) fail(404, 'Бет табылмады.');
-      res.setHeader('Content-Type', asset[1] + '; charset=utf-8');
+      res.setHeader('Content-Type', asset[1]);
       res.end(readFileSync(path.join(__dirname, 'public', asset[0])));
     }
   } catch (error) {
@@ -401,5 +406,5 @@ const server = http.createServer(async (req, res) => {
   }
 });
 server.listen(Number(process.env.PORT || 3000), process.env.HOST || '0.0.0.0', () => {
-  console.log('SYNAQ порты:', server.address().port);
+  console.log('Бағалау Lab порты:', server.address().port);
 });

@@ -64,7 +64,7 @@ function navigateStudent() {
   area = 'student';
   teacherButton.hidden = Boolean(current);
   if (current) return student();
-  show('<div class="hero"><section class="hero-intro"><h1>Біліміңді сынап көр</h1><p>Мұғалім берген кодты енгізіп, тапсырмаларды орында.</p></section><section class="hero-form"><h2>Тестке кіру</h2><form id="find">' +
+  show('<div class="hero"><section class="hero-intro"><h1>Білім сапасын бағалау</h1><p>Мектепішілік әкімшілік және сыртқы бақылау платформасы</p></section><section class="hero-form"><h2>Тестке кіру</h2><p class="muted">Мұғалім берген кодты енгізіңіз.</p><form id="find">' +
     field('Тест коды','code',lastCode,'required maxlength="24" autocapitalize="characters" autocomplete="off" placeholder="Мысалы, AB12CD"') +
     '<button class="accent">Тестті табу</button></form></section></div>');
   form('#find', async ({code}) => {
@@ -413,7 +413,7 @@ function exportCsv(rows, exam) {
   const url = URL.createObjectURL(new Blob(['\uFEFF' + table.map(row => row.map(csvCell).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'SYNAQ-' + exam.code + '.csv';
+  link.download = 'Bagalau-Lab-' + exam.code + '.csv';
   link.click();
   setTimeout(() => URL.revokeObjectURL(url),1000);
 }
