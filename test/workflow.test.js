@@ -47,9 +47,16 @@ test('SYNAQ: setup, exam, persistence, proctoring, grading and analytics', async
   await teacher('/api/setup',{code:'integration-setup',password:'example-test-password',unlock:'unlock23'});
   const [template] = await teacher('/api/teacher/tests');
   assert.equal(template.template,1);
-  await teacher('/api/teacher/copy',{id:template.id});
+  const copy = {id:template.id,request:'a'.repeat(32)};
+  const [created,replayed] = await Promise.all([
+    teacher('/api/teacher/copy',copy),
+    teacher('/api/teacher/copy',copy)
+  ]);
+  assert.deepEqual(created,replayed);
   const [exam] = await teacher('/api/teacher/tests');
+  assert.equal(exam.id,created.id);
   assert.notEqual(exam.code,template.code);
+  assert.equal(exam.spec.open,false);
   assert.deepEqual(await teacher('/api/teacher/results?test=' + exam.id),[]);
   exam.spec.open = true;
   exam.spec.mode = 'score';
@@ -97,4 +104,17 @@ test('SYNAQ: setup, exam, persistence, proctoring, grading and analytics', async
   exam.spec.questions[0].answer = '1';
   await teacher('/api/teacher/save',exam);
   assert.equal((await teacher('/api/teacher/tests'))[0].spec.questions[0].answer,'3');
+  assert.deepEqual(await teacher('/api/teacher/copy',copy),created);
+  const another = await teacher('/api/teacher/copy',{...copy,request:'b'.repeat(32)});
+  assert.notEqual(another.id,created.id);
+  assert.notEqual(another.code,created.code);
+  const tests = await teacher('/api/teacher/tests');
+  assert.equal(tests.filter(row => !row.template).length,2);
+  assert.equal(tests.find(row => row.id === another.id).spec.open,false);
+  assert.deepEqual(await teacher('/api/teacher/results?test=' + another.id),[]);
+  const originalResults = await teacher('/api/teacher/results?test=' + exam.id);
+  assert.deepEqual(originalResults.find(row => row.id === id).score,{marks:[1,2],points:3,total:3});
+  assert.equal((await teacher('/api/teacher/settings')).unlock,'unlock23');
+  await teacher('/api/teacher/delete-test',{id:another.id});
+  await teacher('/api/teacher/copy',{...copy,request:'b'.repeat(32)},410);
 });

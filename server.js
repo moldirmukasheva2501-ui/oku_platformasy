@@ -1,7 +1,7 @@
 'use strict';
 const http = require('node:http');
 const { DatabaseSync } = require('node:sqlite');
-const { randomBytes, scryptSync, timingSafeEqual, createHash } = require('node:crypto');
+const { randomBytes, scryptSync, timingSafeEqual, createHash, createDecipheriv } = require('node:crypto');
 const { mkdirSync, readFileSync, writeFileSync, rmSync } = require('node:fs');
 const path = require('node:path');
 
@@ -9,6 +9,7 @@ const dataDir = process.env.DATA_DIR || path.join(__dirname, 'data');
 mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 const db = new DatabaseSync(path.join(dataDir, 'synaq.sqlite'));
 db.exec(`
+  PRAGMA busy_timeout=5000;
   PRAGMA journal_mode=WAL;
   PRAGMA foreign_keys=ON;
   CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -22,6 +23,10 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS attempt_lookup ON attempts(test, identity, registered);
   CREATE TABLE IF NOT EXISTS throttle(key TEXT PRIMARY KEY, count INTEGER NOT NULL, until INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS test_copy_requests(
+    request TEXT PRIMARY KEY, source INTEGER NOT NULL, as_template INTEGER NOT NULL,
+    result INTEGER REFERENCES tests(id) ON DELETE SET NULL
+  );
 `);
 const run = (sql, ...args) => db.prepare(sql).run(...args);
 const one = (sql, ...args) => db.prepare(sql).get(...args);
@@ -63,6 +68,73 @@ const testRow = id => one('SELECT * FROM tests WHERE id=?', id);
 const specOf = row => parse(row.spec);
 const bare = spec => ({ ...spec, questions: spec.questions.map(({ answer, ...question }) => question) });
 const total = spec => spec.questions.reduce((sum, question) => sum + question.points, 0);
+const bbzhmKey = 'template:bbzhm-9-2022-adapted-v1';
+const illustrationPath = /^\/bbzhm\/[a-z-]+\.webp$/;
+
+function newTestCode() {
+  let code;
+  do { code = token(4).toUpperCase(); } while (one('SELECT 1 FROM tests WHERE code=?', code));
+  return code;
+}
+
+function installBbzhm(code) {
+  const saved = Number(get(bbzhmKey));
+  if (saved && testRow(saved)) return { id: saved };
+  const payload = require('./templates/bbzhm-9.json');
+  const decipher = createDecipheriv('aes-256-gcm', Buffer.from(hash(code), 'hex'), Buffer.from(payload.iv, 'base64'));
+  decipher.setAuthTag(Buffer.from(payload.tag, 'base64'));
+  let data;
+  try {
+    data = Buffer.concat([decipher.update(Buffer.from(payload.encrypted, 'base64')), decipher.final()]);
+  } catch {
+    fail(403, 'Үлгіні іске қосу коды қате.');
+  }
+  const spec = validateSpec({ ...parse(data.toString('utf8')), open: false });
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    let id = Number(get(bbzhmKey));
+    if (!id || !testRow(id)) {
+      id = Number(run('INSERT INTO tests(code,spec,template) VALUES (?,?,1)', newTestCode(), json(spec)).lastInsertRowid);
+      set(bbzhmKey, String(id));
+    }
+    db.exec('COMMIT');
+    return { id };
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+function copyTest(input) {
+  const { id, request } = input;
+  const asTemplate = input.template ? 1 : 0;
+  if (!Number.isSafeInteger(id) || typeof request !== 'string' || !/^[a-f0-9]{32}$/.test(request)) {
+    fail(400, 'Көшіру сұрауы жарамсыз. Бетті жаңартып, қайталап көріңіз.');
+  }
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const previous = one('SELECT * FROM test_copy_requests WHERE request=?', request);
+    let result;
+    if (previous) {
+      if (previous.source !== id || previous.as_template !== asTemplate) fail(409, 'Бұл сұрау бұрын қолданылған.');
+      const row = previous.result && testRow(previous.result);
+      if (!row) fail(410, 'Осы сұраумен жасалған тест жойылған.');
+      result = { id: row.id, code: row.code };
+    } else {
+      const source = testRow(id);
+      if (!source) fail(404, 'Тест табылмады.');
+      const spec = { ...specOf(source), open: false };
+      const code = newTestCode();
+      const inserted = run('INSERT INTO tests(code,spec,template) VALUES (?,?,?)', code, json(spec), asTemplate);
+      result = { id: Number(inserted.lastInsertRowid), code };
+      run('INSERT INTO test_copy_requests VALUES (?,?,?,?)', request, id, asTemplate, result.id);
+    }
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
 function answerMatches(question, value) {
   if (value == null) return false;
   if (question.type === 'text') return question.answer.some(answer => norm(answer) === norm(value));
@@ -86,6 +158,7 @@ timer.unref();
 function validateSpec(input) {
   const spec = {
     title: clean(input.title), subject: clean(input.subject, 80), grade: clean(input.grade, 20),
+    description: clean(input.description, 400),
     instructions: clean(input.instructions, 3000), minutes: Number(input.minutes), mode: input.mode, open: input.open === true
   };
   if (!spec.title || !Number.isInteger(spec.minutes) || spec.minutes < 1 || spec.minutes > 240 ||
@@ -100,7 +173,8 @@ function validateSpec(input) {
       right: Array.isArray(item.right) ? item.right.map(value => clean(value, 300)).slice(0, 30) : [],
       answer: item.answer };
     if (!q.prompt || !types.includes(q.type) || !Number.isInteger(q.points) || q.points < 1 || q.points > 100) error();
-    if (q.media === 'image' && (!/^https:\/\//i.test(q.stimulus) || !URL.canParse(q.stimulus))) error();
+    if (q.media === 'image' && !illustrationPath.test(q.stimulus) &&
+        (!/^https:\/\//i.test(q.stimulus) || !URL.canParse(q.stimulus))) error();
     if (q.media === 'graph' && !q.stimulus.split('\n').every(line => /^[^|]+\|\s*\d+(\.\d+)?\s*$/.test(line))) error();
     if (q.type === 'text') {
       if (!Array.isArray(q.answer) || !q.answer.length || !q.answer.every(value => typeof value === 'string' && norm(value))) error();
@@ -183,7 +257,11 @@ async function api(req, res, url) {
     if (!input || typeof input !== 'object') fail(400, 'Дерек пішімі қате.');
   }
   expire();
-  if (route === '/api/status' && method === 'GET') return { configured: !!get('password'), teacher: teacher(req) };
+  if (route === '/api/status' && method === 'GET') {
+    const authenticated = teacher(req);
+    return { configured: !!get('password'), teacher: authenticated,
+      ...(authenticated ? {bbzhmInstalled: !!testRow(Number(get(bbzhmKey) || 0))} : {}) };
+  }
   if (route === '/api/setup' && method === 'POST') {
     if (get('password')) fail(409, 'Орнату аяқталған.');
     limit('setup:' + ip(req), 8);
@@ -233,6 +311,12 @@ async function api(req, res, url) {
       }
     }
     if (route === '/api/teacher/tests' && method === 'GET') return all('SELECT * FROM tests ORDER BY template,id DESC').map(row => ({ ...row, spec: specOf(row) }));
+    if (route === '/api/teacher/install-bbzhm' && method === 'POST') {
+      limit('bbzhm-install:' + ip(req), 10);
+      const code = clean(input.code, 64).toLowerCase();
+      if (!/^[a-f0-9]{32}$/.test(code)) fail(400, 'Іске қосу кодын толық көшіріңіз.');
+      return installBbzhm(code);
+    }
     if (route === '/api/teacher/save' && method === 'POST') {
       const row = input.id ? testRow(input.id) : null;
       if (input.id && !row) fail(404, 'Тест табылмады.');
@@ -246,11 +330,7 @@ async function api(req, res, url) {
       return {};
     }
     if (route === '/api/teacher/copy' && method === 'POST') {
-      const row = testRow(input.id);
-      if (!row) fail(404, 'Тест табылмады.');
-      const spec = { ...specOf(row), open: false };
-      run('INSERT INTO tests(code,spec,template) VALUES (?,?,?)', token(4).toUpperCase(), json(spec), input.template ? 1 : 0);
-      return {};
+      return copyTest(input);
     }
     if (route === '/api/teacher/delete-test' && method === 'POST') {
       run('DELETE FROM tests WHERE id=?', input.id);
@@ -393,10 +473,17 @@ const server = http.createServer(async (req, res) => {
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(json(await api(req, res, url)));
     } else {
-      const asset = req.method === 'GET' && assets[url.pathname];
+      const asset = req.method === 'GET' && (assets[url.pathname] ||
+        (illustrationPath.test(url.pathname) ? [url.pathname.slice(1), 'image/webp'] : null));
       if (!asset) fail(404, 'Бет табылмады.');
-      res.setHeader('Content-Type', asset[1]);
-      res.end(readFileSync(path.join(__dirname, 'public', asset[0])));
+      try {
+        const contents = readFileSync(path.join(__dirname, 'public', asset[0]));
+        res.setHeader('Content-Type', asset[1]);
+        res.end(contents);
+      } catch (error) {
+        if (error.code === 'ENOENT') fail(404, 'Файл табылмады.');
+        throw error;
+      }
     }
   } catch (error) {
     if (!error.status) console.error(error.message);

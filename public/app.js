@@ -23,7 +23,7 @@ async function api(route, data) {
   const response = await fetch('/api/' + route, data === undefined ? {} :
     {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
   const payload = await response.json();
-  if (!response.ok) throw new Error(payload.error);
+  if (!response.ok) throw Object.assign(new Error(payload.error), {status:response.status});
   return payload;
 }
 function show(markup) { app.innerHTML = markup; }
@@ -285,7 +285,7 @@ window.addEventListener('online', sync);
 document.addEventListener('contextmenu', event => { if (active()) event.preventDefault(); });
 setInterval(tick, 250);
 setInterval(sync, 2200);
-async function teacherHome(tab = 'tests') {
+async function teacherHome(tab = 'tests', addedId = null) {
   const status = await api('status');
   if (!status.teacher) {
     area = 'login';
@@ -300,7 +300,7 @@ async function teacherHome(tab = 'tests') {
   area = 'teacher';
   exams = await api('teacher/tests');
   show('<div class="row spread"><h1>Мұғалім кабинеті</h1>' + button('logout','Шығу') + '</div>' +
-    '<nav class="row" aria-label="Кабинет бөлімдері">' + button('tests','Тесттер') + button('analytics','Аналитика') + button('settings','Баптаулар') +
+    '<nav class="row" aria-label="Кабинет бөлімдері">' + button('tests','Тесттерім') + button('analytics','Аналитика') + button('settings','Баптаулар') +
     '</nav><br><div id="desk"></div>');
   on('#logout', async () => { await api('teacher/logout',{}); navigateStudent(); });
   on('#tests', () => teacherHome());
@@ -308,30 +308,67 @@ async function teacherHome(tab = 'tests') {
   on('#settings', () => teacherHome('settings'));
   if (tab === 'analytics') return analytics();
   if (tab === 'settings') return settings();
+  const added = exams.find(item => item.id === addedId);
   const list = (items, templates) => items.length ? items.map(item =>
     '<section class="panel"><div class="row spread"><div><h3>' + h(item.spec.title) + '</h3>' +
-    (templates ? '' : '<span class="pill">' + h(item.code) + '</span> <span class="pill">' + (item.spec.open ? 'Кіру ашық' : 'Кіру жабық') + '</span>') +
+    (templates ?
+      '<p>' + h(item.spec.description || item.spec.instructions || 'Дайын тест үлгісі.') + '</p>' +
+      '<div class="row">' + [item.spec.grade && item.spec.grade + '-сынып', item.spec.subject, item.spec.questions.length + ' сұрақ',
+        item.spec.minutes + ' минут', item.spec.questions.reduce((sum, question) => sum + question.points, 0) + ' ұпай']
+        .filter(Boolean).map(label => '<span class="pill">' + h(label) + '</span>').join('') + '</div>' :
+      '<span class="pill">' + h(item.code) + '</span> <span class="pill">' + (item.spec.open ? 'Кіру ашық' : 'Кіру жабық') + '</span>') +
     '</div><div class="row"><button class="secondary" data-action="edit" data-id="' + item.id + '">Өңдеу</button>' +
-    '<button class="secondary" data-action="copy" data-id="' + item.id + '">' + (templates ? 'Үлгіден тест қосу' : 'Көшірме жасау') + '</button>' +
-    (templates ? '' : '<button class="secondary" data-action="results" data-id="' + item.id + '">Нәтижелер</button>') +
+    '<button data-action="copy" data-id="' + item.id + '"' + (templates ? '' : ' class="secondary"') + '>' + (templates ? 'Тестті қосу' : 'Көшірме жасау') + '</button>' +
+    (templates ? '<button class="secondary" data-action="key" data-id="' + item.id + '">Жауап кілтін жүктеу</button>' :
+      '<button class="secondary" data-action="results" data-id="' + item.id + '">Нәтижелер</button>') +
     '<button class="danger" data-action="delete" data-id="' + item.id + '">' + (templates ? 'Үлгіні жою' : 'Тестті жою') + '</button></div></div></section>').join('') :
     '<p class="muted">' + (templates ? 'Үлгі жоқ.' : 'Тест жоқ. Жаңасын жасаңыз немесе үлгіден қосыңыз.') + '</p>';
-  app.querySelector('#desk').innerHTML = '<div class="row spread"><h2>Тесттер</h2>' + button('new-test','Жаңа тест','') + '</div>' +
-    list(exams.filter(exam => !exam.template),false) + '<div class="row spread"><h2>Үлгілер</h2>' + button('new-template','Жаңа үлгі') + '</div>' +
+  app.querySelector('#desk').innerHTML = (added ? '<section class="panel row spread"><p role="status"><strong>' + h(added.spec.title) +
+    '</strong> тесті қосылды. Кіру коды <strong>' + h(added.code) + '</strong>.</p>' + button('open-added','Тестті ашу') + '</section>' : '') +
+    '<div class="row spread"><h2>Тесттерім</h2>' + button('new-test','Жаңа тест','') + '</div>' +
+    list(exams.filter(exam => !exam.template),false) + '<div class="row spread"><h2>Дайын үлгілер</h2>' + button('new-template','Жаңа үлгі') + '</div>' +
+    (status.bbzhmInstalled ? '' : '<section class="panel"><h3>ББЖМ үлгілік тапсырмалары · 9-сынып</h3>' +
+      '<form id="install-bbzhm">' + pass('Үлгіні іске қосу коды','code','off') + '<button>ББЖМ үлгісін іске қосу</button></form></section>') +
     list(exams.filter(exam => exam.template),true);
+  if (!status.bbzhmInstalled) {
+    form('#install-bbzhm', async ({code}) => {
+      await api('teacher/install-bbzhm',{code});
+      await teacherHome();
+      message('ББЖМ дайын үлгілерге қосылды.');
+    });
+  }
+  on('#open-added', () => editor(added));
   on('#new-test', () => editor());
   on('#new-template', () => editor(null,true));
   app.querySelectorAll('[data-action]').forEach(target => {
+    const storageKey = 'test-copy:' + target.dataset.id;
+    let pendingCopy;
     target.onclick = async () => {
       const item = exams.find(exam => exam.id === Number(target.dataset.id));
       try {
         switch (target.dataset.action) {
           case 'edit': return editor(item);
+          case 'key': return exportAnswerKey(item);
           case 'results': filter = {test:String(item.id)}; return await teacherHome('analytics');
-          case 'copy':
-            await api('teacher/copy',{id:item.id});
-            message('Жаңа кодпен жеке тест жасалды.');
-            return await teacherHome();
+          case 'copy': {
+            if (target.disabled) return;
+            target.disabled = true;
+            try {
+              try { pendingCopy ||= sessionStorage.getItem(storageKey); } catch {}
+              pendingCopy ||= Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2,'0')).join('');
+              try { sessionStorage.setItem(storageKey,pendingCopy); } catch {}
+              const result = await api('teacher/copy',{id:item.id,request:pendingCopy});
+              await teacherHome('tests',result.id);
+              try { sessionStorage.removeItem(storageKey); } catch {}
+            } catch (error) {
+              if (error.status === 410) {
+                pendingCopy = null;
+                try { sessionStorage.removeItem(storageKey); } catch {}
+              }
+              throw error;
+            } finally { target.disabled = false; }
+            return;
+          }
           case 'delete':
             if (!await confirmAction(item.template ? 'Үлгіні жою' : 'Тестті жою',item.template ?
               'Үлгі жойылады. Одан жасалған тесттер сақталады.' : 'Тест және оның барлық нәтижесі біржола жойылады.')) return;
@@ -350,7 +387,7 @@ function editor(item, template = false) {
     (item?.locked ? '<p class="banner">Тест басталғандықтан сұрақтар, ұпайлар және уақыт бекітілген. Кіруді, кодты және нәтиже режимін өзгерте аласыз.</p>' :
       field('Атауы','title',spec.title,'required maxlength="250"') + '<div class="grid">' +
       field('Пән','subject',spec.subject) + field('Сынып','grade',spec.grade) + field('Уақыт (минут)','minutes',spec.minutes,'required type="number" min="1" max="240"') +
-      '</div>' + textArea('Нұсқаулық','instructions',spec.instructions)) +
+      '</div>' + field('Қысқаша сипаттама','description',spec.description,'maxlength="400"') + textArea('Нұсқаулық','instructions',spec.instructions)) +
     '<div class="grid">' + (template ? '' : field('Кіру коды (бос қалса, жасалады)','code',item?.code,'maxlength="24"')) +
     select('Нәтижені көрсету','mode',modes,spec.mode) + '</div>' +
     (template ? '' : '<label><input type="checkbox" name="open"' + (spec.open ? ' checked' : '') + '> Оқушыларға кіруді ашу</label>') +
@@ -401,21 +438,32 @@ async function settings() {
     '<p class="muted">Өзгеріссіз қалатын өрісті бос қалдырыңыз.</p><button>Сақтау</button></form></section>';
   form('#settings-form', async values => { await api('teacher/settings',values); message('Баптаулар сақталды.'); await settings(); });
 }
-function exportCsv(rows, exam) {
+function downloadCsv(table, filename) {
   const csvCell = value => {
     let safe = String(value ?? '');
     if (/^[\s\uFEFF]*[=+@-]|^[\t\r\n]/.test(safe)) safe = "'" + safe;
     return '"' + safe.replaceAll('"','""') + '"';
   };
-  const table = [['Аты-жөні','Сынып','Әріп','Телефон','Тіркелді','Бастады','Аяқтады','Ұпай','Ең көп ұпай','Жауаптар','Оқиғалар'],
-    ...rows.map(row => [row.name,row.grade,row.letter,"'" + row.phone,when(row.registered),when(row.started),when(row.finished),row.score?.points,row.score?.total,JSON.stringify(row.responses),
-      row.events.map(event => when(event.time) + ': ' + event.types.map(type => eventLabels[type]).join(', ')).join(' | ')])];
   const url = URL.createObjectURL(new Blob(['\uFEFF' + table.map(row => row.map(csvCell).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'Bagalau-Lab-' + exam.code + '.csv';
+  link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url),1000);
+}
+function exportAnswerKey(template) {
+  const rows = template.spec.questions.map((question, index) => [
+    index + 1, question.direction, question.prompt,
+    question.type === 'single' ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[Number(question.answer) - 1] || question.answer : '',
+    displayAnswer(question,question.answer), question.points
+  ]);
+  downloadCsv([['№','Бағыт','Сұрақ','Нұсқа','Дұрыс жауап','Ұпай'],...rows], 'Bagalau-Lab-answer-key-' + template.id + '.csv');
+}
+function exportCsv(rows, exam) {
+  const table = [['Аты-жөні','Сынып','Әріп','Телефон','Тіркелді','Бастады','Аяқтады','Ұпай','Ең көп ұпай','Жауаптар','Оқиғалар'],
+    ...rows.map(row => [row.name,row.grade,row.letter,"'" + row.phone,when(row.registered),when(row.started),when(row.finished),row.score?.points,row.score?.total,JSON.stringify(row.responses),
+      row.events.map(event => when(event.time) + ': ' + event.types.map(type => eventLabels[type]).join(', ')).join(' | ')])];
+  downloadCsv(table, 'Bagalau-Lab-' + exam.code + '.csv');
 }
 async function analytics() {
   const options = exams.filter(exam => !exam.template);
