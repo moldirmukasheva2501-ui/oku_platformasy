@@ -1,7 +1,7 @@
 :root {
   font-family: system-ui, sans-serif;
   color: #16383a;
-  background: #eff8f6;
+  background: #f6fcfb;
   --green: #0b6766;
   --muted: #496666;
   --line: #cce2de;
@@ -14,7 +14,7 @@ body {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  background: radial-gradient(ellipse at 85% 25%, #d8f3ee, transparent 60%);
+  background: radial-gradient(ellipse at 85% 25%, #e3f7f3, transparent 60%);
 }
 button, input, textarea, select { font: inherit; outline-offset: 3px; }
 a { outline-offset: 3px; }
@@ -73,9 +73,21 @@ footer { color: var(--muted); border-top: 1px solid var(--line); font-size: .85r
   box-shadow: 0 24px 60px #144d4820;
 }
 .hero-intro {
-  background: linear-gradient(180deg, #073339ed, #07333966 52%, #07333900 90%), #083d43 url('/lab.webp') center 65% / cover no-repeat;
-  color: #fff;
+  background: linear-gradient(150deg, #e4f9f5, #d9f4ed);
+  color: #143f41;
+  position: relative;
+  isolation: isolate;
   padding: clamp(25px, 4.7vw, 58px);
+  padding-bottom: 265px;
+}
+.hero-intro::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: auto 0 0;
+  height: 250px;
+  background: url('/lab.webp') center 84% / cover no-repeat;
+  mask-image: linear-gradient(transparent, #000 38%);
 }
 .hero-intro h1 {
   max-width: 12ch;
@@ -84,7 +96,7 @@ footer { color: var(--muted); border-top: 1px solid var(--line); font-size: .85r
   letter-spacing: -.055em;
   margin-bottom: .4em;
 }
-.hero-intro p { color: #e3faf4; max-width: 40ch; margin: 0; }
+.hero-intro p { color: #315b5a; max-width: 40ch; margin: 0; }
 .hero-form { align-self: center; padding: clamp(26px, 4vw, 55px); }
 .hero-form h2 { font-size: clamp(1.65rem, 2.8vw, 2.25rem); letter-spacing: -.035em; }
 .hero-form label { margin-top: 22px; }
@@ -95,7 +107,8 @@ h1,h2,h3{margin:0 0 .7em;line-height:1.15}p{line-height:1.6}small,.muted{color:v
 @media (max-width: 680px) {
   main { margin: 24px auto; }
   .hero { grid-template-columns: 1fr; min-height: 0; }
-  .hero-intro { min-height: 330px; background-position: center, center 58%; }
+  .hero-intro { padding-bottom: 186px; }
+  .hero-intro::after { height: 174px; }
   .hero-intro h1 { max-width: 12ch; }
   .top-inner, footer { padding: 12px 16px; }
   .hero-form { padding: 24px; }
