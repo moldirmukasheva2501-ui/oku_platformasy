@@ -69,7 +69,23 @@ const specOf = row => parse(row.spec);
 const bare = spec => ({ ...spec, questions: spec.questions.map(({ answer, ...question }) => question) });
 const total = spec => spec.questions.reduce((sum, question) => sum + question.points, 0);
 const bbzhmKey = 'template:bbzhm-9-2022-adapted-v1';
+const bbzhmMinutes = 135;
+const bbzhmTimeMigration = 'migration:bbzhm-9-135-minutes';
 const illustrationPath = /^\/bbzhm\/[a-z-]+\.webp$/;
+
+db.exec('BEGIN IMMEDIATE');
+try {
+  if (!get(bbzhmTimeMigration)) {
+    run(`UPDATE tests SET spec=json_set(spec, '$.minutes', ?)
+      WHERE id=? AND template=1 AND json_extract(spec, '$.minutes')=45`,
+    bbzhmMinutes, Number(get(bbzhmKey) || 0));
+    set(bbzhmTimeMigration, '1');
+  }
+  db.exec('COMMIT');
+} catch (error) {
+  db.exec('ROLLBACK');
+  throw error;
+}
 
 function newTestCode() {
   let code;
@@ -89,7 +105,7 @@ function installBbzhm(code) {
   } catch {
     fail(403, 'Үлгіні іске қосу коды қате.');
   }
-  const spec = validateSpec({ ...parse(data.toString('utf8')), open: false });
+  const spec = validateSpec({ ...parse(data.toString('utf8')), minutes: bbzhmMinutes, open: false });
   db.exec('BEGIN IMMEDIATE');
   try {
     let id = Number(get(bbzhmKey));
